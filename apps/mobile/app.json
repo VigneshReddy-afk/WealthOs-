@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "WealthOS",
+    "slug": "wealthos",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "wealthos",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": false,
+    "icon": "./assets/icon.png",
+    "splash": {
+      "backgroundColor": "#080e1e"
+    },
+    "ios": {
+      "bundleIdentifier": "in.tiding.wealthos",
+      "supportsTablet": false
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#080e1e"
+      },
+      "package": "in.tiding.wealthos"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "WealthOS uses Face ID to verify your identity before showing financial data."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#6366f1"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

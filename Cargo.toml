@@ -1,0 +1,72 @@
+[workspace]
+members = [
+    "services/gateway",
+    "services/auth",
+    "services/core-api",
+    "services/market-data",
+    "services/notification",
+]
+resolver = "2"
+
+[workspace.dependencies]
+# Web framework
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.5", features = ["cors", "trace", "compression-gzip"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+thiserror = "1"
+anyhow = "1"
+
+# Logging / tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Config
+dotenvy = "0.15"
+
+# Types
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+rust_decimal = { version = "1", features = ["serde-with-str"] }
+
+# Database (phases 2+)
+sqlx = { version = "0.7", features = [
+    "runtime-tokio-rustls",
+    "postgres",
+    "uuid",
+    "chrono",
+    "macros",
+    "migrate",
+    "rust_decimal",
+    "json",
+] }
+
+# Auth (phase 2+)
+jsonwebtoken = "9"
+argon2 = "0.5"
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+
+# Redis (phase 2+)
+deadpool-redis = "0.14"
+redis = "0.25"
+
+# Validation (phase 2+)
+validator = { version = "0.18", features = ["derive"] }
+
+# Crypto / encoding
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+hmac = "0.12"
+base64 = "0.22"
+
+# Metrics / observability
+metrics = "0.23"
+metrics-exporter-prometheus = { version = "0.15", default-features = false, features = ["http-listener"] }

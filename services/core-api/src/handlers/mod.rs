@@ -1,0 +1,12 @@
+pub mod accounts;
+pub mod community;
+pub mod financial_profile;
+pub mod goals;
+pub mod investments;
+pub mod loans;
+pub mod networth;
+pub mod notifications;
+pub mod payments;
+pub mod properties;
+pub mod subscriptions;
+pub mod user;

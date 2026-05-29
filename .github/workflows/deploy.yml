@@ -1,0 +1,151 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.ap-south-1.amazonaws.com
+
+jobs:
+  test:
+    name: Run Tests
+    uses: ./.github/workflows/test.yml
+    secrets: inherit
+
+  build-rust:
+    name: Build Rust Service — ${{ matrix.service }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [gateway, auth, core-api, market-data, notification]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to ECR
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build and push
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        file: docker/${{ matrix.service }}.Dockerfile
+        push: true
+        tags: |
+          ${{ env.ECR_REGISTRY }}/wealthos/${{ matrix.service }}:${{ github.sha }}
+          ${{ env.ECR_REGISTRY }}/wealthos/${{ matrix.service }}:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+  build-python:
+    name: Build AI Engine
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to ECR
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build and push
+      uses: docker/build-push-action@v5
+      with:
+        context: services/ai-engine
+        file: docker/ai-engine.Dockerfile
+        push: true
+        tags: |
+          ${{ env.ECR_REGISTRY }}/wealthos/ai-engine:${{ github.sha }}
+          ${{ env.ECR_REGISTRY }}/wealthos/ai-engine:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+  update-manifests:
+    name: Update K8s Manifests
+    needs: [build-rust, build-python]
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GH_PAT }}
+
+    - name: Update image tags in manifests
+      run: |
+        SHA=${{ github.sha }}
+        ECR=${{ env.ECR_REGISTRY }}
+        for SERVICE in gateway auth core-api ai-engine market-data notification; do
+          sed -i "s|${ECR}/wealthos/${SERVICE}:.*|${ECR}/wealthos/${SERVICE}:${SHA}|g" \
+            infrastructure/kubernetes/base/deployments/${SERVICE}.yaml
+        done
+
+    - name: Commit manifest changes
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git add infrastructure/kubernetes/
+        git commit -m "chore: deploy ${{ github.sha }} to production [skip ci]"
+        git push
+
+  deploy:
+    name: Deploy via ArgoCD
+    needs: update-manifests
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Trigger ArgoCD sync
+      env:
+        ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+        ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+      run: |
+        curl -sSL -o /usr/local/bin/argocd \
+          https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+        chmod +x /usr/local/bin/argocd
+        argocd app sync wealthos-prod \
+          --server "$ARGOCD_SERVER" \
+          --auth-token "$ARGOCD_AUTH_TOKEN" \
+          --insecure
+        argocd app wait wealthos-prod \
+          --server "$ARGOCD_SERVER" \
+          --auth-token "$ARGOCD_AUTH_TOKEN" \
+          --insecure \
+          --health \
+          --timeout 300
+
+    - name: Notify on failure
+      if: failure()
+      uses: slackapi/slack-github-action@v1
+      with:
+        payload: |
+          {
+            "text": "Production deploy FAILED for ${{ github.sha }} — <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>"
+          }
+      env:
+        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

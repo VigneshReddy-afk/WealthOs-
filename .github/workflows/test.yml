@@ -1,0 +1,123 @@
+name: Test
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [develop]
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-test:
+    name: Rust Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: wealthos_test
+          POSTGRES_USER: wealthos
+          POSTGRES_PASSWORD: testpassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy, rustfmt
+
+    - name: Cache Rust dependencies
+      uses: Swatinem/rust-cache@v2
+
+    - name: Check formatting
+      run: cargo fmt --all -- --check
+
+    - name: Run Clippy
+      run: cargo clippy --workspace -- -D warnings
+
+    - name: Run tests
+      env:
+        DATABASE_URL: postgres://wealthos:testpassword@localhost:5432/wealthos_test
+        REDIS_URL: redis://localhost:6379
+        JWT_SECRET: test-secret-for-ci-only
+        KAFKA_BROKERS: localhost:9092
+        LOG_LEVEL: error
+      run: cargo test --workspace
+
+    - name: Security audit
+      run: |
+        cargo install cargo-audit --locked
+        cargo audit
+
+  typescript-test:
+    name: TypeScript / Web Tests
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: pnpm/action-setup@v3
+      with:
+        version: 9
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+        cache: pnpm
+
+    - name: Install dependencies
+      run: pnpm install --frozen-lockfile
+
+    - name: Type check web
+      run: pnpm --filter web tsc --noEmit
+
+    - name: Type check mobile
+      run: pnpm --filter mobile tsc --noEmit
+
+    - name: Lint
+      run: pnpm --filter web lint
+
+  python-test:
+    name: Python / AI Engine Tests
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: pip
+
+    - name: Install dependencies
+      run: |
+        pip install -r services/ai-engine/requirements.txt
+        pip install pytest pytest-asyncio httpx
+
+    - name: Run tests
+      env:
+        DATABASE_URL: sqlite+aiosqlite:///./test.db
+        ANTHROPIC_API_KEY: dummy-for-ci
+        JWT_SECRET: test-secret
+        REDIS_URL: redis://localhost:6379
+      run: pytest services/ai-engine/tests/ -v
